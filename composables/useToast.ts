@@ -15,7 +15,7 @@ export function useToast() {
   }
 
   const showToast = (toast: Omit<ToastMessage, 'id'>, timeout = 4500) => {
-    const id = crypto.randomUUID()
+    const id = globalThis.crypto?.randomUUID?.() || `toast-${Date.now()}-${Math.random().toString(16).slice(2)}`
     const nextToast: ToastMessage = { id, ...toast }
     toasts.value = [...toasts.value, nextToast]
 

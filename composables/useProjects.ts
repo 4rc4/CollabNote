@@ -17,6 +17,21 @@ function safeFileName(name: string) {
   return name.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/-+/g, '-').slice(0, 140) || 'file'
 }
 
+function downloadBlob(blob: Blob, fileName: string) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    throw new Error('File downloads are only available in the browser.')
+  }
+
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName || 'download'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
+}
+
 export function useProjects() {
   const projects = useState<Project[]>('collabnote-projects', () => [])
   const activeProjectId = useState<string | null>('collabnote-active-project-id', () => null)
@@ -25,6 +40,7 @@ export function useProjects() {
   const loading = useState<boolean>('collabnote-projects-loading', () => false)
   const filesLoading = useState<boolean>('collabnote-project-files-loading', () => false)
   const error = useState<string | null>('collabnote-projects-error', () => null)
+  const localWorkspace = useLocalWorkspace()
 
   const safeProjects = computed(() => (Array.isArray(projects.value) ? projects.value : []))
   const safeInvitations = computed(() => (Array.isArray(invitations.value) ? invitations.value : []))
@@ -33,17 +49,25 @@ export function useProjects() {
 
   const setActiveProjectId = (id: string | null) => {
     activeProjectId.value = id
-    if (process.client) {
+    if (import.meta.client) {
       if (id) window.localStorage.setItem('collabnote-active-project-id', id)
       else window.localStorage.removeItem('collabnote-active-project-id')
     }
   }
 
   const restoreActiveProject = () => {
-    if (!process.client) return
+    if (!import.meta.client) return
     const saved = window.localStorage.getItem('collabnote-active-project-id')
     if (saved && safeProjects.value.some((project) => project.id === saved)) {
       activeProjectId.value = saved
+    }
+  }
+
+  const reconcileActiveProject = () => {
+    restoreActiveProject()
+    if (!activeProjectId.value && projects.value[0]?.id) setActiveProjectId(projects.value[0].id)
+    if (activeProjectId.value && !projects.value.some((project) => project.id === activeProjectId.value)) {
+      setActiveProjectId(projects.value[0]?.id || null)
     }
   }
 
@@ -51,6 +75,12 @@ export function useProjects() {
     loading.value = true
     error.value = null
     try {
+      if (localWorkspace.isLocalMode.value) {
+        projects.value = localWorkspace.isGuest.value ? localWorkspace.listProjects() : []
+        reconcileActiveProject()
+        return projects.value
+      }
+
       const supabase = getSupabaseClient()
       const { data, error: fetchError } = await supabase
         .from('projects')
@@ -60,11 +90,7 @@ export function useProjects() {
 
       if (fetchError) throw fetchError
       projects.value = Array.isArray(data) ? data : []
-      restoreActiveProject()
-      if (!activeProjectId.value && projects.value[0]?.id) setActiveProjectId(projects.value[0].id)
-      if (activeProjectId.value && !projects.value.some((project) => project.id === activeProjectId.value)) {
-        setActiveProjectId(projects.value[0]?.id || null)
-      }
+      reconcileActiveProject()
       return projects.value
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Could not fetch projects.'
@@ -79,6 +105,13 @@ export function useProjects() {
 
   const fetchProjectById = async (projectId: string) => {
     if (!projectId) throw new Error('Missing project id.')
+    if (localWorkspace.isLocalMode.value) {
+      if (!localWorkspace.isGuest.value) return null
+      const project = localWorkspace.getProject(projectId)
+      if (project) projects.value = [project, ...safeProjects.value.filter((item) => item.id !== project.id)]
+      return project
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: fetchError } = await supabase
       .from('projects')
@@ -92,9 +125,17 @@ export function useProjects() {
   }
 
   const createProject = async (name?: string) => {
+    const cleanName = sanitizeName(name, 'Untitled project')
+    if (localWorkspace.isLocalMode.value) {
+      const project = localWorkspace.createProject(cleanName)
+      projects.value = [project, ...safeProjects.value.filter((item) => item.id !== project.id)]
+      setActiveProjectId(project.id)
+      return project
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: createError } = await supabase.rpc('create_project', {
-      p_name: sanitizeName(name, 'Untitled project')
+      p_name: cleanName
     })
     if (createError) throw createError
     if (!data?.id) throw new Error('Project creation returned an empty response.')
@@ -104,10 +145,17 @@ export function useProjects() {
   }
 
   const renameProject = async (projectId: string, name: string) => {
+    const cleanName = sanitizeName(name, 'Untitled project')
+    if (localWorkspace.isLocalMode.value) {
+      const project = localWorkspace.renameProject(projectId, cleanName)
+      projects.value = safeProjects.value.map((item) => (item.id === project.id ? project : item))
+      return project
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: renameError } = await supabase.rpc('rename_project', {
       p_project_id: projectId,
-      p_name: sanitizeName(name, 'Untitled project')
+      p_name: cleanName
     })
     if (renameError) throw renameError
     if (data) projects.value = safeProjects.value.map((project) => (project.id === data.id ? data : project))
@@ -115,6 +163,14 @@ export function useProjects() {
   }
 
   const deleteProject = async (projectId: string) => {
+    if (localWorkspace.isLocalMode.value) {
+      const project = await localWorkspace.deleteProject(projectId)
+      projects.value = safeProjects.value.filter((item) => item.id !== projectId)
+      projectFiles.value = safeProjectFiles.value.filter((file) => file.project_id !== projectId)
+      if (activeProjectId.value === projectId) setActiveProjectId(projects.value[0]?.id || null)
+      return project
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: deleteError } = await supabase.rpc('soft_delete_project', {
       p_project_id: projectId
@@ -128,6 +184,10 @@ export function useProjects() {
   const inviteToProject = async (projectId: string, email: string) => {
     const cleanEmail = email.trim().toLowerCase()
     if (!cleanEmail) throw new Error('Email is required.')
+    if (localWorkspace.isLocalMode.value) {
+      throw new Error('Invitations are unavailable in a local guest workspace.')
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: inviteError } = await supabase.rpc('invite_project_by_email', {
       p_project_id: projectId,
@@ -139,6 +199,11 @@ export function useProjects() {
   }
 
   const fetchInvitations = async () => {
+    if (localWorkspace.isLocalMode.value) {
+      invitations.value = []
+      return []
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: fetchError } = await supabase
       .from('project_invitations')
@@ -155,6 +220,11 @@ export function useProjects() {
   }
 
   const respondInvitation = async (invitationId: string, accept: boolean) => {
+    if (localWorkspace.isLocalMode.value) {
+      invitations.value = []
+      return null
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: respondError } = await supabase.rpc('respond_project_invitation', {
       p_invitation_id: invitationId,
@@ -173,6 +243,11 @@ export function useProjects() {
     }
     filesLoading.value = true
     try {
+      if (localWorkspace.isLocalMode.value) {
+        projectFiles.value = localWorkspace.isGuest.value ? localWorkspace.listProjectFiles(projectId) : []
+        return projectFiles.value
+      }
+
       const supabase = getSupabaseClient()
       const { data, error: fetchError } = await supabase
         .from('project_files')
@@ -195,6 +270,12 @@ export function useProjects() {
   const uploadProjectFile = async (projectId: string, file: File) => {
     if (!projectId) throw new Error('Missing project id.')
     if (!file) throw new Error('Missing file.')
+    if (localWorkspace.isLocalMode.value) {
+      const metadata = await localWorkspace.createProjectFile(projectId, file)
+      projectFiles.value = [metadata, ...safeProjectFiles.value.filter((item) => item.id !== metadata.id)]
+      return metadata
+    }
+
     const supabase = getSupabaseClient()
     const extensionName = safeFileName(file.name)
     const storagePath = `projects/${projectId}/${crypto.randomUUID()}-${extensionName}`
@@ -221,20 +302,26 @@ export function useProjects() {
   }
 
   const downloadProjectFile = async (file: ProjectFile) => {
+    if (localWorkspace.isLocalMode.value) {
+      const blob = await localWorkspace.getProjectFileBlob(file.id)
+      if (!blob) throw new Error('The local file content is missing.')
+      downloadBlob(blob, file.name)
+      return
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: downloadError } = await supabase.storage.from('project-files').download(file.storage_path)
     if (downloadError) throw downloadError
-    const url = URL.createObjectURL(data)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = file.name || 'download'
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
+    downloadBlob(data, file.name)
   }
 
   const deleteProjectFile = async (file: ProjectFile) => {
+    if (localWorkspace.isLocalMode.value) {
+      const deleted = await localWorkspace.deleteProjectFile(file.id)
+      projectFiles.value = safeProjectFiles.value.filter((item) => item.id !== file.id)
+      return deleted
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: deleteError } = await supabase.rpc('soft_delete_project_file', {
       p_file_id: file.id
@@ -259,6 +346,8 @@ export function useProjects() {
     loading,
     filesLoading,
     error,
+    isLocalMode: localWorkspace.isLocalMode,
+    backendMode: localWorkspace.backendMode,
     setActiveProjectId,
     fetchProjects,
     fetchProjectById,

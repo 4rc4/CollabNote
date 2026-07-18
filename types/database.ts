@@ -1,3 +1,11 @@
+export type BackendMode = 'supabase' | 'local'
+
+export interface LocalGuestSession {
+  id: string
+  display_name: string
+  created_at: string
+}
+
 export interface Profile {
   id: string
   email: string | null

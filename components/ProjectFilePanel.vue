@@ -1,29 +1,38 @@
 <template>
   <section class="modern-card p-5">
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div class="flex items-center justify-between gap-3">
       <div>
-        <h2 class="text-lg font-bold text-slate-950 dark:text-white">{{ t('projectFiles') }}</h2>
-        <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">{{ t('uploadFile') }} / {{ t('download') }} / {{ t('delete') }}</p>
+        <p class="section-label mb-1.5">{{ t('resources') }}</p>
+        <h2 class="text-lg font-semibold tracking-[-0.02em]">{{ t('projectFiles') }}</h2>
       </div>
-      <label class="btn-primary cursor-pointer">
+      <label class="icon-btn cursor-pointer" :class="!projectId || uploading ? 'pointer-events-none opacity-50' : ''" :title="t('uploadFile')">
         <input class="hidden" type="file" :disabled="!projectId || uploading" @change="handleUpload" />
-        {{ uploading ? t('uploading') : `+ ${t('uploadFile')}` }}
+        <AppIcon :name="uploading ? 'more' : 'upload'" :size="17" :class="uploading ? 'animate-pulse' : ''" />
       </label>
     </div>
 
     <div class="mt-4">
       <LoadingSpinner v-if="loading" />
-      <div v-else-if="safeFiles.length === 0" class="rounded-2xl border border-dashed border-slate-200 p-5 text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400">
-        {{ t('projectFiles') }}: 0
+      <div v-else-if="safeFiles.length === 0" class="rounded-2xl border border-dashed p-5 text-center" style="border-color: var(--line-strong); background: var(--surface-subtle)">
+        <span class="mx-auto flex h-10 w-10 items-center justify-center rounded-xl" style="background: var(--accent-soft); color: var(--accent)"><AppIcon name="upload" :size="18" /></span>
+        <p class="mt-3 text-xs font-semibold">{{ t('noFiles') }}</p>
+        <p class="mt-1 text-[11px] leading-5" style="color: var(--ink-soft)">{{ t('noFilesDescription') }}</p>
+        <label v-if="projectId" class="btn-ghost mt-2 cursor-pointer text-xs">
+          <input class="hidden" type="file" :disabled="uploading" @change="handleUpload" />
+          <AppIcon name="plus" :size="14" />{{ t('uploadFile') }}
+        </label>
       </div>
-      <div v-else class="grid gap-3">
-        <div v-for="file in safeFiles" :key="file.id" class="file-row">
+      <div v-else class="space-y-2">
+        <div v-for="file in safeFiles" :key="file.id" class="file-row group">
+          <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style="background: var(--accent-soft); color: var(--accent)"><AppIcon name="document" :size="16" /></span>
           <div class="min-w-0 flex-1">
-            <div class="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{{ file.name }}</div>
-            <div class="text-xs text-slate-500 dark:text-slate-400">{{ formatSize(file.size_bytes) }} · {{ formatDate(file.created_at) }}</div>
+            <div class="truncate text-xs font-semibold">{{ file.name }}</div>
+            <div class="mt-1 text-[10px]" style="color: var(--ink-soft)">{{ formatSize(file.size_bytes) }} · {{ formatDate(file.created_at) }}</div>
           </div>
-          <button class="btn-secondary px-3 py-1.5 text-xs" type="button" @click="downloadProjectFile(file)">{{ t('download') }}</button>
-          <button class="btn-secondary px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40" type="button" @click="handleDelete(file)">{{ t('delete') }}</button>
+          <div class="flex gap-1 opacity-80 transition group-hover:opacity-100">
+            <button class="icon-btn h-8 w-8" type="button" :title="t('download')" @click="handleDownload(file)"><AppIcon name="download" :size="14" /></button>
+            <button class="icon-btn h-8 w-8" style="color: var(--danger)" type="button" :title="t('delete')" @click="handleDelete(file)"><AppIcon name="trash" :size="14" /></button>
+          </div>
         </div>
       </div>
     </div>
@@ -33,12 +42,7 @@
 <script setup lang="ts">
 import type { ProjectFile } from '~/types/database'
 
-const props = defineProps<{
-  projectId: string | null
-  files: ProjectFile[]
-  loading?: boolean
-}>()
-
+const props = defineProps<{ projectId: string | null; files: ProjectFile[]; loading?: boolean }>()
 const emit = defineEmits<{ refresh: [] }>()
 const { t, locale } = useLocale()
 const { showToast } = useToast()
@@ -48,13 +52,14 @@ const safeFiles = computed(() => (Array.isArray(props.files) ? props.files : [])
 
 const formatSize = (bytes: number | null) => {
   if (!bytes || bytes <= 0) return '0 KB'
+  if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
 const formatDate = (value: string) => {
   try {
-    return new Intl.DateTimeFormat(locale.value === 'tr' ? 'tr-TR' : 'en-US', { dateStyle: 'medium' }).format(new Date(value))
+    return new Intl.DateTimeFormat(locale.value === 'tr' ? 'tr-TR' : 'en-US', { month: 'short', day: 'numeric' }).format(new Date(value))
   } catch {
     return ''
   }
@@ -69,19 +74,31 @@ const handleUpload = async (event: Event) => {
   uploading.value = true
   try {
     await uploadProjectFile(props.projectId, file)
+    showToast({ type: 'success', title: t('fileUploaded') })
     emit('refresh')
   } catch (error) {
-    console.error('[CollabNote files] Upload failed:', error)
-    showToast({ type: 'error', title: t('fileUploadFailed') })
+    showToast({ type: 'error', title: t('fileUploadFailed'), message: error instanceof Error ? error.message : undefined })
   } finally {
     uploading.value = false
   }
 }
 
+const handleDownload = async (file: ProjectFile) => {
+  try {
+    await downloadProjectFile(file)
+  } catch (error) {
+    showToast({ type: 'error', title: t('downloadFailed'), message: error instanceof Error ? error.message : undefined })
+  }
+}
+
 const handleDelete = async (file: ProjectFile) => {
   if (process.client && !window.confirm(`${t('delete')}: ${file.name}?`)) return
-  await deleteProjectFile(file)
-  showToast({ type: 'success', title: t('fileDeleted') })
-  emit('refresh')
+  try {
+    await deleteProjectFile(file)
+    showToast({ type: 'success', title: t('fileDeleted') })
+    emit('refresh')
+  } catch (error) {
+    showToast({ type: 'error', title: t('actionFailed'), message: error instanceof Error ? error.message : undefined })
+  }
 }
 </script>

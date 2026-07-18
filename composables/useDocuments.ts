@@ -17,14 +17,32 @@ export function useDocuments() {
   const documents = useState<CollabDocument[]>('collabnote-documents', () => [])
   const loading = useState<boolean>('collabnote-documents-loading', () => false)
   const error = useState<string | null>('collabnote-documents-error', () => null)
+  const localWorkspace = useLocalWorkspace()
 
   const safeDocuments = computed(() => (Array.isArray(documents.value) ? documents.value : []))
+
+  const mergeFetchedDocuments = (nextDocuments: CollabDocument[], projectId?: string | null) => {
+    if (projectId) {
+      documents.value = [
+        ...nextDocuments,
+        ...safeDocuments.value.filter((document) => document.project_id !== projectId)
+      ]
+    } else {
+      documents.value = nextDocuments
+    }
+  }
 
   const fetchDocuments = async (projectId?: string | null) => {
     loading.value = true
     error.value = null
 
     try {
+      if (localWorkspace.isLocalMode.value) {
+        const nextDocuments = localWorkspace.isGuest.value ? localWorkspace.listDocuments(projectId) : []
+        mergeFetchedDocuments(nextDocuments, projectId)
+        return nextDocuments
+      }
+
       const supabase = getSupabaseClient()
       let query = supabase
         .from('documents')
@@ -40,14 +58,7 @@ export function useDocuments() {
       if (fetchError) throw fetchError
 
       const nextDocuments = Array.isArray(data) ? data : []
-      if (projectId) {
-        documents.value = [
-          ...nextDocuments,
-          ...safeDocuments.value.filter((document) => document.project_id !== projectId)
-        ]
-      } else {
-        documents.value = nextDocuments
-      }
+      mergeFetchedDocuments(nextDocuments, projectId)
       return nextDocuments
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Could not fetch documents.'
@@ -62,10 +73,17 @@ export function useDocuments() {
 
   const createDocument = async (projectId: string, title?: string) => {
     if (!projectId) throw new Error('Missing project id.')
+    const cleanTitle = normalizeTitle(title)
+    if (localWorkspace.isLocalMode.value) {
+      const document = localWorkspace.createDocument(projectId, cleanTitle)
+      documents.value = [document, ...safeDocuments.value.filter((item) => item.id !== document.id)]
+      return document
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: createError } = await supabase.rpc('create_document', {
       p_project_id: projectId,
-      p_title: normalizeTitle(title)
+      p_title: cleanTitle
     })
 
     if (createError) {
@@ -80,6 +98,13 @@ export function useDocuments() {
 
   const fetchDocumentById = async (id: string) => {
     if (!id) throw new Error('Missing document id.')
+    if (localWorkspace.isLocalMode.value) {
+      if (!localWorkspace.isGuest.value) return null
+      const document = localWorkspace.getDocument(id)
+      if (document) documents.value = [document, ...safeDocuments.value.filter((item) => item.id !== document.id)]
+      return document
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: fetchError } = await supabase
       .from('documents')
@@ -99,10 +124,17 @@ export function useDocuments() {
   }
 
   const renameDocument = async (documentId: string, title: string) => {
+    const cleanTitle = normalizeTitle(title)
+    if (localWorkspace.isLocalMode.value) {
+      const document = localWorkspace.renameDocument(documentId, cleanTitle)
+      documents.value = safeDocuments.value.map((item) => (item.id === document.id ? document : item))
+      return document
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: renameError } = await supabase.rpc('rename_document', {
       p_document_id: documentId,
-      p_title: normalizeTitle(title)
+      p_title: cleanTitle
     })
 
     if (renameError) {
@@ -115,6 +147,12 @@ export function useDocuments() {
   }
 
   const deleteDocument = async (documentId: string) => {
+    if (localWorkspace.isLocalMode.value) {
+      const document = localWorkspace.deleteDocument(documentId)
+      documents.value = safeDocuments.value.filter((item) => item.id !== documentId)
+      return document
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: deleteError } = await supabase.rpc('soft_delete_document', {
       p_document_id: documentId
@@ -134,6 +172,12 @@ export function useDocuments() {
     ydocStateBase64: string | null,
     contentJson: Record<string, unknown>
   ) => {
+    if (localWorkspace.isLocalMode.value) {
+      const document = localWorkspace.saveDocument(documentId, ydocStateBase64, contentJson)
+      documents.value = safeDocuments.value.map((item) => (item.id === document.id ? document : item))
+      return document
+    }
+
     const supabase = getSupabaseClient()
     const { data, error: saveError } = await supabase.rpc('update_document_state', {
       p_document_id: documentId,
@@ -155,6 +199,8 @@ export function useDocuments() {
     safeDocuments,
     loading,
     error,
+    isLocalMode: localWorkspace.isLocalMode,
+    backendMode: localWorkspace.backendMode,
     fetchDocuments,
     createDocument,
     renameDocument,
