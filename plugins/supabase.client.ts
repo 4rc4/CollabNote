@@ -1,24 +1,33 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { hasValidSupabaseConfig } from '~/utils/backend'
 
 export default defineNuxtPlugin(() => {
   const config = useRuntimeConfig()
   const supabaseUrl = String(config.public.supabaseUrl || '').trim()
   const supabaseAnonKey = String(config.public.supabaseAnonKey || '').trim()
+  const cloudConfigured = hasValidSupabaseConfig(supabaseUrl, supabaseAnonKey)
+  let supabase: SupabaseClient | null = null
 
-  const missingEnv = !supabaseUrl || !supabaseAnonKey || supabaseAnonKey === 'your_supabase_anon_or_publishable_key'
-
-  if (missingEnv) {
-    console.warn('[CollabNote setup] Missing Supabase environment variables. Add NUXT_PUBLIC_SUPABASE_URL and NUXT_PUBLIC_SUPABASE_ANON_KEY to .env.')
-    return { provide: { supabase: null, supabaseReady: false } }
+  if (!cloudConfigured) {
+    console.info('[CollabNote] Cloud mode is not configured. Local guest mode is available.')
+  } else {
+    try {
+      supabase = createClient(supabaseUrl, supabaseAnonKey, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true
+        }
+      })
+    } catch (error) {
+      console.warn('[CollabNote] Cloud client could not be initialized. Falling back to local guest mode.', error)
+    }
   }
 
-  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: true
+  return {
+    provide: {
+      supabase,
+      supabaseReady: Boolean(supabase)
     }
-  })
-
-  return { provide: { supabase, supabaseReady: true } }
+  }
 })

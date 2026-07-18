@@ -11,13 +11,14 @@
       @refresh="refreshSidebar"
     />
 
-    <main class="flex-1">
-      <div v-if="loading" class="p-8"><LoadingSpinner /></div>
+    <main class="min-w-0 flex-1">
+      <div v-if="loading" class="flex min-h-[60vh] items-center justify-center p-8"><LoadingSpinner /></div>
 
       <div v-else-if="errorMessage" class="p-8">
-        <div class="mx-auto max-w-2xl rounded-3xl border border-red-100 bg-red-50 p-6 text-red-700 shadow-sm dark:border-red-900 dark:bg-red-950/40 dark:text-red-100">
-          <p class="font-semibold">{{ errorMessage }}</p>
-          <NuxtLink to="/app" class="mt-4 inline-flex text-sm font-medium underline">{{ t('backToDashboard') }}</NuxtLink>
+        <div class="modern-card mx-auto max-w-xl p-7 text-center">
+          <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-600 dark:bg-red-950/40 dark:text-red-200"><AppIcon name="document" :size="21" /></span>
+          <p class="mt-4 font-semibold">{{ errorMessage }}</p>
+          <NuxtLink to="/app" class="btn-secondary mt-5"><AppIcon name="arrow-left" :size="16" />{{ t('backToDashboard') }}</NuxtLink>
         </div>
       </div>
 
@@ -30,6 +31,7 @@
 </template>
 
 <script setup lang="ts">
+import type { RealtimeChannel } from '@supabase/supabase-js'
 import type { CollabDocument } from '~/types/database'
 
 definePageMeta({ layout: 'app', middleware: 'auth' })
@@ -38,7 +40,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useLocale()
 const { $supabaseReady, $supabase } = useNuxtApp()
-const { user, profile, getCurrentUser, ensureProfile } = useAuth()
+const { user, profile, getCurrentUser, ensureProfile, isLocalMode } = useAuth()
 const { safeDocuments, fetchDocuments, fetchDocumentById } = useDocuments()
 const { safeProjects, safeInvitations, activeProjectId, loading: projectsLoading, setActiveProjectId, fetchProjects, fetchInvitations } = useProjects()
 
@@ -46,14 +48,14 @@ const documentId = computed(() => String(route.params.id || ''))
 const document = ref<CollabDocument | null>(null)
 const loading = ref(true)
 const errorMessage = ref<string | null>(null)
-let realtimeChannel: { unsubscribe?: () => void } | null = null
+let realtimeChannel: RealtimeChannel | null = null
 
 const refreshSidebar = async () => {
   await Promise.all([fetchProjects(), fetchInvitations(), fetchDocuments(document.value?.project_id || activeProjectId.value)])
 }
 
 const setupDocumentRealtime = () => {
-  if (!$supabaseReady || !$supabase || !document.value) return
+  if (isLocalMode.value || !$supabaseReady || !$supabase || !document.value) return
   if (realtimeChannel) $supabase.removeChannel(realtimeChannel)
   realtimeChannel = $supabase
     .channel(`collabnote-document-page-${document.value.project_id}`)

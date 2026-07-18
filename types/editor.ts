@@ -9,6 +9,19 @@ export interface EditorUser {
   color: string
 }
 
+export interface TipTapNode {
+  type?: string
+  attrs?: Record<string, unknown>
+  content?: TipTapNode[]
+  marks?: Array<{ type: string; attrs?: Record<string, unknown> }>
+  text?: string
+}
+
+export interface TipTapDocument extends TipTapNode {
+  type: 'doc'
+  content: TipTapNode[]
+}
+
 export interface SlashCommand {
   id: string
   title: string

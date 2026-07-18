@@ -119,7 +119,7 @@ export function useRealtimeEditor() {
   const realtimeStatus = ref<RealtimeStatus>('disconnected')
   const realtimeWarning = ref<string | null>(null)
 
-  const { saveDocumentState } = useDocuments()
+  const { saveDocumentState, isLocalMode } = useDocuments()
 
   let currentDocumentId: string | null = null
   let currentOnSaved: ((document: CollabDocument) => void) | null = null
@@ -212,7 +212,7 @@ export function useRealtimeEditor() {
       return null
     }
 
-    if (process.client && typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (!isLocalMode.value && process.client && typeof navigator !== 'undefined' && !navigator.onLine) {
       saveStatus.value = 'offline'
       return null
     }
@@ -441,10 +441,10 @@ export function useRealtimeEditor() {
     if (shouldInitializeFromJson) {
       const content = normalizeContent(options.document.content_json)
       try {
-        nextEditor.commands.setContent(content, false)
+        nextEditor.commands.setContent(content, { emitUpdate: false })
       } catch (error) {
         console.warn('[CollabNote editor] Saved JSON content could not be loaded. Using empty document:', error)
-        nextEditor.commands.setContent(getDefaultDocumentContent() as JSONContent, false)
+        nextEditor.commands.setContent(getDefaultDocumentContent() as JSONContent, { emitUpdate: false })
       }
     }
 
@@ -466,6 +466,12 @@ export function useRealtimeEditor() {
     nextYdoc.on('update', ydocUpdateHandler)
 
     const { $supabase } = useNuxtApp()
+
+    if (isLocalMode.value) {
+      realtimeStatus.value = 'disconnected'
+      realtimeWarning.value = null
+      return nextEditor
+    }
 
     if (!$supabase) {
       realtimeStatus.value = 'unavailable'

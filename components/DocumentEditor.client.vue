@@ -1,31 +1,39 @@
 <template>
   <div class="min-h-screen">
-    <div class="sticky top-0 z-30 border-b border-slate-200/70 bg-white/75 backdrop-blur-xl dark:border-slate-800/80 dark:bg-slate-950/70">
-      <div class="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
-        <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <input
-            v-model="title"
-            class="title-input"
-            :placeholder="t('untitled')"
-            @blur="flushTitleSave"
-          />
-
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="rounded-full px-3 py-1 text-xs font-bold" :class="saveStatusClass">{{ saveStatusLabel }}</span>
-            <span v-if="realtimeStatus !== 'connected'" class="rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700 dark:bg-amber-950/50 dark:text-amber-200">
-              {{ realtimeStatusLabel }}
+    <header class="sticky top-0 z-30 border-b px-4 py-3 backdrop-blur-2xl sm:px-6 lg:px-8" :style="headerStyle">
+      <div class="mx-auto flex max-w-6xl items-center gap-3">
+        <NuxtLink class="icon-btn" to="/app" :aria-label="t('backToDashboard')"><AppIcon name="arrow-left" :size="17" /></NuxtLink>
+        <div class="min-w-0 flex-1">
+          <input v-model="title" class="title-input py-1 text-xl sm:text-2xl" :placeholder="t('untitled')" @blur="flushTitleSave" />
+          <div class="mt-0.5 flex flex-wrap items-center gap-2 px-2">
+            <span class="inline-flex items-center gap-1.5 text-[10px] font-semibold" :style="saveStatusStyle">
+              <span class="h-1.5 w-1.5 rounded-full" :class="saveStatus === 'saving' ? 'animate-pulse' : ''" :style="{ background: saveStatusColor }" />
+              {{ saveStatusLabel }}
             </span>
-            <button class="btn-secondary" type="button" @click="shareOpen = true">{{ t('invite') }}</button>
-            <button class="btn-secondary text-red-600 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40" type="button" @click="handleDelete">{{ t('delete') }}</button>
+            <span class="text-[10px]" style="color: var(--ink-soft)">·</span>
+            <span class="inline-flex items-center gap-1 text-[10px]" style="color: var(--ink-soft)">
+              <AppIcon :name="isLocalMode ? 'local' : 'cloud'" :size="11" />
+              {{ isLocalMode ? t('savedOnDevice') : realtimeStatusLabel }}
+            </span>
           </div>
         </div>
 
-        <PresenceBar :users="activeUsers" />
+        <div class="flex items-center gap-1.5 sm:gap-2">
+          <PresenceBar v-if="!isLocalMode" class="hidden xl:flex" :users="activeUsers" />
+          <button v-if="!isLocalMode" class="btn-secondary hidden min-h-10 rounded-xl px-3 sm:inline-flex" type="button" @click="shareOpen = true">
+            <AppIcon name="users" :size="15" />{{ t('invite') }}
+          </button>
+          <button class="icon-btn" style="color: var(--danger)" type="button" :title="t('delete')" @click="handleDelete"><AppIcon name="trash" :size="16" /></button>
+        </div>
       </div>
-    </div>
+    </header>
 
-    <main class="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
-      <div class="editor-card mx-auto max-w-[820px] px-5 py-8 sm:px-12">
+    <main class="mx-auto max-w-6xl px-3 py-6 sm:px-6 sm:py-9 lg:px-8">
+      <div class="mb-3 flex items-center justify-between px-2 sm:px-4">
+        <p class="section-label">{{ t('document') }}</p>
+        <p class="text-[10px]" style="color: var(--ink-soft)">{{ t('slashHint') }}</p>
+      </div>
+      <div class="editor-card mx-auto max-w-[860px] px-5 py-8 sm:min-h-[680px] sm:px-14 sm:py-12">
         <LoadingSpinner v-if="!editor" />
         <template v-else>
           <EditorBubbleMenu :editor="editor" />
@@ -35,7 +43,7 @@
       </div>
     </main>
 
-    <ShareModal :open="shareOpen" :project-id="document.project_id" @close="shareOpen = false" @invited="handleInvited" />
+    <ShareModal v-if="!isLocalMode" :open="shareOpen" :project-id="document.project_id" @close="shareOpen = false" @invited="handleInvited" />
   </div>
 </template>
 
@@ -45,22 +53,17 @@ import type { User } from '@supabase/supabase-js'
 import type { CollabDocument, Profile } from '~/types/database'
 import { debounce } from '~/utils/debounce'
 
-const props = defineProps<{
-  document: CollabDocument
-  currentUser: User
-  profile: Profile | null
-}>()
-
+const props = defineProps<{ document: CollabDocument; currentUser: User; profile: Profile | null }>()
 const emit = defineEmits<{ 'document-updated': [document: CollabDocument] }>()
-
 const router = useRouter()
 const { t } = useLocale()
 const { showToast } = useToast()
-const { renameDocument, deleteDocument } = useDocuments()
+const { renameDocument, deleteDocument, isLocalMode } = useDocuments()
 const { editor, activeUsers, saveStatus, realtimeStatus, initializeEditor, destroyEditor, saveNow } = useRealtimeEditor()
 
 const title = ref(props.document.title || t('untitled'))
 const shareOpen = ref(false)
+const headerStyle = { borderColor: 'var(--line)', background: 'color-mix(in srgb, var(--surface-solid) 82%, transparent)' }
 
 const saveStatusLabel = computed(() => {
   if (saveStatus.value === 'saving') return t('saving')
@@ -69,16 +72,17 @@ const saveStatusLabel = computed(() => {
   return t('saved')
 })
 
-const saveStatusClass = computed(() => {
-  if (saveStatus.value === 'saving') return 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-200'
-  if (saveStatus.value === 'failed') return 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-200'
-  if (saveStatus.value === 'offline') return 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-200'
-  return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200'
+const saveStatusColor = computed(() => {
+  if (saveStatus.value === 'failed') return 'var(--danger)'
+  if (saveStatus.value === 'saving') return 'var(--accent)'
+  if (saveStatus.value === 'offline') return '#b57932'
+  return 'var(--brand)'
 })
+const saveStatusStyle = computed(() => ({ color: saveStatusColor.value }))
 
 const realtimeStatusLabel = computed(() => {
+  if (realtimeStatus.value === 'connected') return t('realtimeConnected')
   if (realtimeStatus.value === 'connecting') return t('realtimeConnecting')
-  if (realtimeStatus.value === 'unavailable') return t('realtimeUnavailable')
   return t('realtimeUnavailable')
 })
 
@@ -89,8 +93,7 @@ const saveTitle = async () => {
     const updatedDocument = await renameDocument(props.document.id, cleanTitle)
     if (updatedDocument) emit('document-updated', updatedDocument)
   } catch (error) {
-    console.error('[CollabNote document] Rename failed:', error)
-    showToast({ type: 'error', title: t('saveFailed') })
+    showToast({ type: 'error', title: t('saveFailed'), message: error instanceof Error ? error.message : undefined })
   }
 }
 
@@ -119,8 +122,7 @@ const handleDelete = async () => {
     await deleteDocument(props.document.id)
     await router.push('/app')
   } catch (error) {
-    console.error('[CollabNote document] Delete failed:', error)
-    showToast({ type: 'error', title: t('saveFailed') })
+    showToast({ type: 'error', title: t('actionFailed'), message: error instanceof Error ? error.message : undefined })
   }
 }
 
